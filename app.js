@@ -167,7 +167,7 @@
         const cx = o.x + px * o.depth;
         const cy = o.y + py * o.depth;
         const pulse = 0.65 + 0.35 * Math.sin(o.phase);
-        const alpha = (isLight ? 0.048 : 0.062) * pulse;
+        const alpha = (isLight ? 0.065 : 0.095) * pulse;
         const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, o.r);
         grad.addColorStop(0, `rgba(${o.tint[0]}, ${o.tint[1]}, ${o.tint[2]}, ${alpha.toFixed(4)})`);
         grad.addColorStop(1, `rgba(${o.tint[0]}, ${o.tint[1]}, ${o.tint[2]}, 0)`);
