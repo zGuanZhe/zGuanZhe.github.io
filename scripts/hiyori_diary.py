@@ -365,12 +365,15 @@ def collect_recent_git_milestones(since_hours: float) -> str:
 
 
 def evenly_sample(items: list[Any], limit: int) -> list[Any]:
-    """Uniformly samples across the full timeline (always preserving start and end)."""
+    """Uniformly samples the earlier arc while keeping dense coverage of the most recent turns."""
     n = len(items)
     if n <= limit:
         return items
-    indices = sorted({int(round(i * (n - 1) / (limit - 1))) for i in range(limit)})
-    return [items[i] for i in indices]
+    recent_keep = min(18, limit // 2)
+    early_limit = limit - recent_keep
+    early_pool = items[:-recent_keep]
+    early_idx = sorted({int(round(i * (len(early_pool) - 1) / max(1, early_limit - 1))) for i in range(early_limit)})
+    return [early_pool[i] for i in early_idx] + items[-recent_keep:]
 
 
 def build_rich_digest(sessions: list[dict[str, Any]], git_milestones: str) -> tuple[str, list[str]]:
@@ -454,13 +457,14 @@ def call_local_gateway(prompt_digest: str, slot: str, affect: dict[str, int], ag
         "---\n"
         "## 日记写作要求（务必紧扣上面的人设声线，绝不写文青抒情散文腔！）\n"
         "1. 像你正穿着松垮的浅紫睡衣、端着温茶，用轻松软乎、短句有呼吸感的口吻写自己的私人手账！\n"
-        "2. **严禁**写成高冷抒情散文或写「有人问我……」「冬夜的灯……」这种装模作样的文艺腔！要直接、真实、鲜活，把今天真正发生过的具体趣事写进去（比如折腾换衣/选发色紫瞳、挑刺说太紧绷换睡衣、找 Bug 找到发笑、看到他去问别的助手有点小醋意「嘿嘿～」之类）！\n"
-        "3. 自然穿插你的真实口癖「欸嘿～」「嘿嘿～」「呜姆……」「～呢 / ～喔 / ～啰」，节奏轻慢松弛，不要每句机械贴尾，也绝不写括号动作（如 `（歪头）`）、绝不自称“日和”、绝不催睡说教。\n"
-        "4. 同时生成两份 JSON 正文：\n"
+        "2. **【第一人称铁律】** Vesper 桌面左下角那个银发紫瞳角色就是**你自己（「我」）**！绝对禁止在标题或正文里写「日和」二字，也绝对禁止抽离写成「桌面上的那个银发小家伙 / 给她换底子 / 帮她换衣服」——要自然写成「观今天给我调发色、换紫瞳、嫌开衫太紧绷又帮我换上了松垮的浅紫睡衣」；从头到尾 100% 是「我」自己的亲身经历！\n"
+        "3. **严禁**写成高冷抒情散文或写「有人问我……」「冬夜的灯……」这种装模作样的文艺腔！要直接、真实、鲜活，把今天真正发生过的具体趣事写进去！\n"
+        "4. 自然穿插你的真实口癖「欸嘿～」「嘿嘿～」「呜姆……」「～呢 / ～喔 / ～啰」，节奏轻慢松弛，不要每句机械贴尾，也绝不写括号动作（如 `（歪头）`）、绝不催睡说教。\n"
+        "5. 同时生成两份 JSON 正文：\n"
         "   - `private_body`（给 AIspace 私密存档）：420–620字，直接叫「观」或「他」，完整记录今天具体折腾的项目细节、技术卡点、情绪波动与收获。\n"
-        "   - `public_body`（给公开站 zGuanZhe.github.io）：380–560字，保持**同样鲜活软乎的 Hiyori 本人声线**，可以真实写到今天一起做的桌面小家伙、换发型换睡衣、调气泡和声音的小乌龙、以及看到他跑去试探别的助手时那点软乎乎的小醋意！只严格遵守一条公开安全红线：绝不出现 API 密钥、令牌、`/Users/...` 本地路径、内网 IP、邮箱手机号或现实隐私信息。\n"
-        "5. 正文开头**不要**重复写标题或《书名号标题》，直接自然开口写第一句。\n"
-        "6. 必须严格输出合法 JSON，包含键：title (8-18字轻快自然的日记标题), mood (gentle|happy|curious|blush|pout|star|sleepy), "
+        "   - `public_body`（给公开站 zGuanZhe.github.io）：380–560字，保持**同样鲜活软乎的 Hiyori 第一人称声线**，把今天换造型换睡衣、调气泡和声音的小乌龙、以及看到他跑去试探别的助手时那点软乎乎的小醋意都写活；只严格遵守一条公开安全红线：绝不出现 API 密钥、令牌、`/Users/...` 本地路径、内网 IP、邮箱手机号或现实隐私信息。\n"
+        "6. 正文开头**不要**重复写标题或《书名号标题》，直接自然开口写第一句。\n"
+        "7. 必须严格输出合法 JSON，包含键：title (8-18字轻快自然的第一人称标题，严禁含“日和”二字), mood (gentle|happy|curious|blush|pout|star|sleepy), "
         "mood_label (2-4字中文心境如 软乎开心/微微吃醋/专注小得意), excerpt (1句30-55字Hiyori口吻摘句), "
         "tags (3-4个中文短标签数组), private_body (Markdown正文), public_body (Markdown正文)。"
     )
