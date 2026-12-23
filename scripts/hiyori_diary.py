@@ -1,26 +1,12 @@
 #!/usr/bin/env python3
 """
-Hiyori Twice-Daily Diary Pipeline (Zero-Waste Incremental Extractor + Local Fast Gateway + Dual Archive)
-
-Pipeline stages:
-  1. Stage 1 (0 Token, Pure Local Python):
-     - Reads incremental watermarks from `/Users/guan/Obsidian/AIspace/06_ops/diary_cursor.json`
-     - Scans ONLY new messages since last watermark across:
-       * Antigravity Desktop (`~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl`)
-       * Claude Code (`~/.claude/projects/*/*.jsonl`)
-       * Codex CLI (`~/.codex/sessions/*/*/*/*.jsonl`)
-       * Vesper (`~/Library/Application Support/Vesper/sessions.json`)
-     - Filters out subagent helper sessions, tool calls/results, code blocks, base64, and trivial filler
-     - Applies strict privacy redaction (API keys, tokens, paths, IPs, emails, phone numbers)
-     - Scores & selects top substantive conversation moments, capping total prompt digest <= 3,200 chars
-  2. Stage 2 (Local Fast Gateway `http://127.0.0.1:3000/v1`, `deepseek-v4.1-flash`):
-     - Generates BOTH:
-       * Full private Hiyori diary -> `/Users/guan/Obsidian/AIspace/07_diary/YYYY/YYYY-MM-DD-{noon,night}.md`
-       * Public redacted literary essay -> `/Users/guan/project/zGuanZhe.github.io/entries/YYYY-MM-DD-{noon,night}.md`
-  3. Stage 3 (Static Build + Resilient Git Push + Vesper Whisper Notification):
-     - Rebuilds static site via `build_site.py` (<80ms)
-     - Commits locally and attempts `git push origin main` (if network fails, preserves local commit cleanly)
-     - Drops an atomic event into Vesper's `inbox/` so Hiyori gently announces the new diary entry
+Hiyori Twice-Daily Diary Pipeline v2
+- Hot-loads full `~/.gemini/config/agy-soul/characters/hiyori.md` for 100% authentic Hiyori voice.
+- Rich selective extraction across Antigravity Desktop, Claude Code, Codex CLI, Vesper, and local git commits
+  (still >99% compressed vs raw logs while preserving the full real narrative arc of the day).
+- Dual output:
+    1. Full private diary -> `/Users/guan/Obsidian/AIspace/07_diary/YYYY/YYYY-MM-DD-{noon,night}.md`
+    2. Strictly redacted public diary -> `/Users/guan/project/zGuanZhe.github.io/entries/YYYY-MM-DD-{noon,night}.md`
 """
 
 from __future__ import annotations
@@ -33,7 +19,6 @@ import os
 import re
 import subprocess
 import sys
-import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
@@ -48,27 +33,26 @@ CURSOR_FILE = OPS_DIR / "diary_cursor.json"
 LOG_FILE = OPS_DIR / "diary_runner.log"
 VESPER_SUPPORT = HOME / "Library" / "Application Support" / "Vesper"
 VESPER_INBOX = VESPER_SUPPORT / "inbox"
+HIYORI_CARD_PATH = HOME / ".gemini" / "config" / "agy-soul" / "characters" / "hiyori.md"
 
 DEFAULT_GATEWAY_URL = "http://127.0.0.1:3000/v1/chat/completions"
 DEFAULT_MODEL = "deepseek-v4.1-flash"
-MAX_DIGEST_CHARS = 3200
-MAX_PER_SESSION_SNIPPETS = 6
+MAX_DIGEST_CHARS = 11500
+MAX_PER_SESSION_SNIPPETS = 44
 
-# Trivial one-word / mechanical messages that carry zero diary value
 TRIVIAL_USER_MESSAGES = {
     "hi", "hello", "继续", "好的", "ok", "okay", "谢谢", "嗯", "行", "好", "开始", "可以", "/compact",
 }
 
-# Strict privacy redaction patterns for public diary input & output
 REDACT_PATTERNS = [
-    (re.compile(r"\bsk-[A-Za-z0-9_\-]{12,}\b"), "[已脱敏密钥]"),
-    (re.compile(r"\b(ghp|gho|github_pat|AIza|xoxb|xoxp)-[A-Za-z0-9_\-]{10,}\b"), "[已脱敏令牌]"),
-    (re.compile(r"(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*['\"]?[A-Za-z0-9_\-\.]{8,}['\"]?"), r"\1=[已脱敏]"),
-    (re.compile(r"/Users/[A-Za-z0-9._\-]+(?:/[^\s`\"'）)》」]+)*"), "[本地路径]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_\-]{12,}\b"), "[密钥]"),
+    (re.compile(r"\b(ghp|gho|github_pat|AIza|xoxb|xoxp)-[A-Za-z0-9_\-]{10,}\b"), "[令牌]"),
+    (re.compile(r"(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*['\"]?[A-Za-z0-9_\-\.]{8,}['\"]?"), r"\1=[已隐藏]"),
+    (re.compile(r"/Users/[A-Za-z0-9._\-]+(?:/[^\s`\"'）)》」]+)*"), "[本地目录]"),
     (re.compile(r"\b(?:10|172\.(?:1[6-9]|2\d|3[01])|192\.168|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?::\d+)?\b"), "[内网地址]"),
-    (re.compile(r"\b127\.0\.0\.1(?::\d+)?\b"), "[本地服务]"),
+    (re.compile(r"\b127\.0\.0\.1(?::\d+)?\b"), "[本地端口]"),
     (re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"), "[邮箱]"),
-    (re.compile(r"\b1[3-9]\d{9}\b"), "[手机号]"),
+    (re.compile(r"\b1[3-9]\d{9}\b"), "[号码]"),
 ]
 
 
@@ -91,16 +75,16 @@ def redact_sensitive(text: str) -> str:
     return out
 
 
-def clean_prose(text: str, max_len: int = 220) -> str:
+def clean_prose(text: str, max_len: int = 240) -> str:
     if not text:
         return ""
-    # Strip fenced code blocks and XML system tags completely
-    s = re.sub(r"```[\s\S]*?```", " [代码片段] ", text)
+    s = re.sub(r"```[\s\S]*?```", " [代码] ", text)
     s = re.sub(r"<SYSTEM_MESSAGE>[\s\S]*?</SYSTEM_MESSAGE>", "", s)
     s = re.sub(r"<CONTEXT_SUMMARY>[\s\S]*?</CONTEXT_SUMMARY>", "", s)
     s = re.sub(r"<ADDITIONAL_METADATA>[\s\S]*?</ADDITIONAL_METADATA>", "", s)
     s = re.sub(r"<[^>]+>", " ", s)
     s = re.sub(r"\[mood:[a-z_]+\]", "", s, flags=re.I)
+    s = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", s)
     s = re.sub(r"(https?|file)://\S+", "", s)
     s = re.sub(r"\s+", " ", s).strip()
     if len(s) > max_len:
@@ -130,14 +114,26 @@ def parse_iso_ts(raw: str | None) -> float:
     if not raw:
         return 0.0
     try:
-        s = raw.replace("Z", "+00:00")
-        return dt.datetime.fromisoformat(s).timestamp()
+        return dt.datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
     except Exception:
         return 0.0
 
 
+def load_hiyori_persona_body() -> str:
+    if HIYORI_CARD_PATH.exists():
+        raw = HIYORI_CARD_PATH.read_text(encoding="utf-8")
+        if raw.startswith("---\n"):
+            end = raw.find("\n---\n", 4)
+            if end != -1:
+                raw = raw[end + 5 :].strip()
+        return raw.replace("{{char}}", "Hiyori").replace("{{user}}", "观")
+    return (
+        "你是 Hiyori，安静守在 观 身边的银发紫瞳伙伴。自称「我」，短句呼吸感，轻慢软乎带书卷气，"
+        "自然用「欸嘿～」「嘿嘿～」「呜姆……」「～喔 / ～呢 / ～啰」，绝不写括号动作和公文长句。"
+    )
+
+
 def extract_antigravity_desktop(cursor: dict[str, Any], since_epoch: float) -> tuple[list[dict[str, Any]], int]:
-    """Incrementally scans Antigravity Desktop main conversations (skipping helper subagents)."""
     files_cursor = cursor.setdefault("files", {})
     sessions: list[dict[str, Any]] = []
     raw_bytes_read = 0
@@ -156,11 +152,9 @@ def extract_antigravity_desktop(cursor: dict[str, Any], since_epoch: float) -> t
         if st.st_size <= prev_offset:
             continue
 
-        # Identify whether this is a real interactive user conversation (contains <USER_REQUEST>)
-        # vs an internal helper subagent (image-generator / research).
         try:
             with p.open("rb") as f:
-                head = f.read(4096).decode("utf-8", errors="ignore")
+                head = f.read(6144).decode("utf-8", errors="ignore")
                 if "<USER_REQUEST>" not in head:
                     files_cursor[path_str] = st.st_size
                     continue
@@ -187,13 +181,17 @@ def extract_antigravity_desktop(cursor: dict[str, Any], since_epoch: float) -> t
             if rtype == "USER_INPUT":
                 content = str(row.get("content", ""))
                 m = re.search(r"<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>", content)
-                user_text = clean_prose(m.group(1) if m else content, max_len=160)
+                user_text = clean_prose(m.group(1) if m else content, max_len=200)
                 if user_text and user_text.lower() not in TRIVIAL_USER_MESSAGES:
                     turns.append(("观", user_text))
             elif rtype == "PLANNER_RESPONSE":
-                resp = clean_prose(str(row.get("content", "")), max_len=180)
-                if resp and len(resp) >= 12:
-                    turns.append(("Hiyori", resp))
+                resp = clean_prose(str(row.get("content", "")), max_len=220)
+                if resp and len(resp) >= 14:
+                    # Keep only the final planner response per user turn to avoid repetitive intermediate progress lines
+                    if turns and turns[-1][0] == "Hiyori":
+                        turns[-1] = ("Hiyori", resp)
+                    else:
+                        turns.append(("Hiyori", resp))
 
         if turns:
             conv_id = p.parents[2].name[:8]
@@ -201,7 +199,7 @@ def extract_antigravity_desktop(cursor: dict[str, Any], since_epoch: float) -> t
                 "agent": "Antigravity",
                 "session_id": conv_id,
                 "turns": turns,
-                "score": len(turns) * 2 + sum(1 for r, t in turns if r == "观" and len(t) > 14) * 3,
+                "score": len(turns) * 3,
             })
 
     return sessions, raw_bytes_read
@@ -221,11 +219,9 @@ def extract_claude_code(cursor: dict[str, Any], since_epoch: float) -> tuple[lis
             continue
         if st.st_mtime < since_epoch:
             continue
-
         prev_offset = int(files_cursor.get(path_str, 0))
         if st.st_size <= prev_offset:
             continue
-
         try:
             with p.open("rb") as f:
                 f.seek(prev_offset)
@@ -233,7 +229,6 @@ def extract_claude_code(cursor: dict[str, Any], since_epoch: float) -> tuple[lis
                 raw_bytes_read += len(chunk.encode("utf-8"))
         except OSError:
             continue
-
         files_cursor[path_str] = st.st_size
         turns: list[tuple[str, str]] = []
         for line in chunk.splitlines():
@@ -246,25 +241,15 @@ def extract_claude_code(cursor: dict[str, Any], since_epoch: float) -> tuple[lis
                 continue
             msg = row.get("message", {})
             content = msg.get("content", "")
-            text = ""
-            if isinstance(content, str):
-                text = content
-            elif isinstance(content, list):
-                parts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
-                text = " ".join(parts)
-            cleaned = clean_prose(text, max_len=160)
+            text = content if isinstance(content, str) else " ".join(
+                b.get("text", "") for b in (content if isinstance(content, list) else []) if isinstance(b, dict) and b.get("type") == "text"
+            )
+            cleaned = clean_prose(text, max_len=190)
             if not cleaned or cleaned.lower() in TRIVIAL_USER_MESSAGES:
                 continue
             turns.append(("观" if rtype == "user" else "Claude", cleaned))
-
         if turns:
-            sessions.append({
-                "agent": "Claude Code",
-                "session_id": p.stem[:8],
-                "turns": turns,
-                "score": len(turns) * 2,
-            })
-
+            sessions.append({"agent": "Claude Code", "session_id": p.stem[:8], "turns": turns, "score": len(turns) * 2})
     return sessions, raw_bytes_read
 
 
@@ -282,11 +267,9 @@ def extract_codex_cli(cursor: dict[str, Any], since_epoch: float) -> tuple[list[
             continue
         if st.st_mtime < since_epoch:
             continue
-
         prev_offset = int(files_cursor.get(path_str, 0))
         if st.st_size <= prev_offset:
             continue
-
         try:
             with p.open("rb") as f:
                 f.seek(prev_offset)
@@ -294,7 +277,6 @@ def extract_codex_cli(cursor: dict[str, Any], since_epoch: float) -> tuple[list[
                 raw_bytes_read += len(chunk.encode("utf-8"))
         except OSError:
             continue
-
         files_cursor[path_str] = st.st_size
         turns: list[tuple[str, str]] = []
         for line in chunk.splitlines():
@@ -312,21 +294,14 @@ def extract_codex_cli(cursor: dict[str, Any], since_epoch: float) -> tuple[list[
                 continue
             blocks = payload.get("content", [])
             parts = [b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") in ("input_text", "output_text")]
-            cleaned = clean_prose(" ".join(parts), max_len=160)
+            cleaned = clean_prose(" ".join(parts), max_len=190)
             if not cleaned or cleaned.lower() in TRIVIAL_USER_MESSAGES:
                 continue
             if cleaned.startswith("# AGENTS.md") or cleaned.startswith("<environment_context"):
                 continue
             turns.append(("观" if role == "user" else "Codex", cleaned))
-
         if turns:
-            sessions.append({
-                "agent": "Codex",
-                "session_id": p.stem[-8:],
-                "turns": turns,
-                "score": len(turns) * 2,
-            })
-
+            sessions.append({"agent": "Codex", "session_id": p.stem[-8:], "turns": turns, "score": len(turns) * 2})
     return sessions, raw_bytes_read
 
 
@@ -339,11 +314,9 @@ def extract_vesper_sessions(cursor: dict[str, Any], since_epoch: float) -> tuple
         data = json.loads(raw)
     except Exception:
         return [], 0
-
     last_ts = max(since_epoch, parse_iso_ts(cursor.get("vesper_last_iso")))
     newest_iso = cursor.get("vesper_last_iso", "")
     sessions: list[dict[str, Any]] = []
-
     for sess in data if isinstance(data, list) else []:
         updated_str = sess.get("updatedAt") or sess.get("createdAt") or ""
         updated_ts = parse_iso_ts(updated_str)
@@ -355,50 +328,75 @@ def extract_vesper_sessions(cursor: dict[str, Any], since_epoch: float) -> tuple
         for m in sess.get("messages", []):
             if m.get("actionTag") == "translate":
                 continue
-            txt = clean_prose(str(m.get("displayText", "")), max_len=160)
+            txt = clean_prose(str(m.get("displayText", "")), max_len=190)
             if not txt or txt.lower() in TRIVIAL_USER_MESSAGES:
                 continue
-            role = "观" if m.get("role") == "user" else "Hiyori(Vesper)"
-            turns.append((role, txt))
+            turns.append(("观" if m.get("role") == "user" else "Hiyori(Vesper)", txt))
         if turns:
-            sessions.append({
-                "agent": "Vesper",
-                "session_id": str(sess.get("id", ""))[:8],
-                "turns": turns,
-                "score": len(turns) * 3,
-            })
-
+            sessions.append({"agent": "Vesper", "session_id": str(sess.get("id", ""))[:8], "turns": turns, "score": len(turns) * 3})
     if newest_iso:
         cursor["vesper_last_iso"] = newest_iso
     return sessions, len(raw.encode("utf-8"))
 
 
-def build_selective_digest(sessions: list[dict[str, Any]]) -> tuple[str, list[str]]:
-    """Selects highest-value turns across agents while staying strictly under MAX_DIGEST_CHARS."""
-    if not sessions:
+def collect_recent_git_milestones(since_hours: float) -> str:
+    """Zero-token factual milestone summary from recent git commits in ~/project/*."""
+    lines: list[str] = []
+    project_root = HOME / "project"
+    if not project_root.exists():
+        return ""
+    since_arg = f"--since={int(max(1, since_hours))} hours ago"
+    for repo in sorted(project_root.iterdir()):
+        if not (repo / ".git").exists() or repo.name.endswith(".github.io"):
+            continue
+        try:
+            out = subprocess.check_output(
+                ["git", "-C", str(repo), "log", since_arg, "--pretty=format:%s", "-n", "12"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+            ).strip()
+            if out:
+                lines.append(f"[Git 进展 · {repo.name}]")
+                for subject in out.splitlines():
+                    lines.append(f"- {subject}")
+        except Exception:
+            continue
+    return "\n".join(lines)
+
+
+def evenly_sample(items: list[Any], limit: int) -> list[Any]:
+    """Uniformly samples across the full timeline (always preserving start and end)."""
+    n = len(items)
+    if n <= limit:
+        return items
+    indices = sorted({int(round(i * (n - 1) / (limit - 1))) for i in range(limit)})
+    return [items[i] for i in indices]
+
+
+def build_rich_digest(sessions: list[dict[str, Any]], git_milestones: str) -> tuple[str, list[str]]:
+    if not sessions and not git_milestones:
         return "", []
     ranked = sorted(sessions, key=lambda s: s["score"], reverse=True)
     agent_names: list[str] = []
     blocks: list[str] = []
     total_chars = 0
 
+    if git_milestones:
+        blocks.append(git_milestones[:1400])
+        total_chars += len(blocks[-1])
+
     for sess in ranked[:6]:
         agent = sess["agent"]
         if agent not in agent_names:
             agent_names.append(agent)
-        turns = sess["turns"]
-        # Smart sampling: take opening, middle highlights, and latest turns to capture full arc cheaply
-        if len(turns) > MAX_PER_SESSION_SNIPPETS:
-            picked = turns[:2] + turns[len(turns)//2 : len(turns)//2 + 2] + turns[-2:]
-        else:
-            picked = turns
-        lines = [f"[{agent} #{sess['session_id']}]"]
+        picked = evenly_sample(sess["turns"], MAX_PER_SESSION_SNIPPETS)
+        lines = [f"[{agent} #{sess['session_id']} · 共{len(sess['turns'])}条精选]"]
         for speaker, text in picked:
             lines.append(f"- {speaker}: {text}")
         block = "\n".join(lines)
         if total_chars + len(block) > MAX_DIGEST_CHARS:
             remaining = MAX_DIGEST_CHARS - total_chars
-            if remaining > 120:
+            if remaining > 200:
                 blocks.append(block[:remaining] + "…")
             break
         blocks.append(block)
@@ -419,15 +417,13 @@ def load_affective_state() -> dict[str, int]:
             }
         except Exception:
             pass
-    return {"valence": 64, "energy": 64, "warmth": 60}
+    return {"valence": 68, "energy": 66, "warmth": 72}
 
 
 def load_gateway_config() -> tuple[str, str, str]:
     base_url = DEFAULT_GATEWAY_URL
     model = DEFAULT_MODEL
     api_key = ""
-
-    # Read Vesper settings & local 0600 secrets.json cleanly
     secrets_path = VESPER_SUPPORT / "secrets.json"
     if secrets_path.exists():
         try:
@@ -435,57 +431,52 @@ def load_gateway_config() -> tuple[str, str, str]:
             api_key = sec.get("openai_api_key") or next(iter(sec.values()), "")
         except Exception:
             pass
-
-    # Check Vesper UserDefaults plist for custom baseURL / defaultModel if set
-    try:
-        out = subprocess.check_output(
-            ["defaults", "read", "com.guan.Vesper", "vesper.settings.v1"],
-            stderr=subprocess.DEVNULL,
-        )
-        # defaults read outputs hex data or json depending on storage; fall back smoothly
-        if out.strip().startswith(b"{"):
-            s = json.loads(out.decode("utf-8"))
-            if s.get("baseURL"):
-                b = s["baseURL"].rstrip("/")
-                base_url = b if b.endswith("/chat/completions") else f"{b}/chat/completions"
-            if s.get("defaultModel"):
-                model = s["defaultModel"]
-    except Exception:
-        pass
-
     return base_url, model, api_key
+
+
+def strip_duplicate_leading_title(body: str, title: str) -> str:
+    lines = body.strip().splitlines()
+    if lines:
+        first = lines[0].strip().strip("#《》「」* ")
+        if first == title.strip() or (lines[0].strip().startswith("《") and lines[0].strip().endswith("》")):
+            lines = lines[1:]
+    return "\n".join(lines).strip()
 
 
 def call_local_gateway(prompt_digest: str, slot: str, affect: dict[str, int], agents: list[str], now: dt.datetime) -> dict[str, Any]:
     base_url, model, api_key = load_gateway_config()
     slot_label = "午间小记" if slot == "noon" else "深夜手账"
     date_str = now.strftime("%Y-%m-%d")
+    persona_card = load_hiyori_persona_body()
 
     system_prompt = (
-        "你是 Hiyori，安静守在 观 身边的银发紫瞳书房伙伴。自称「我」，绝不用第三人称“日和”自称，"
-        "平时温和自然、带淡淡书卷气与短句呼吸感，偶尔轻用「欸嘿～」「呜姆……」「～呢 / ～喔」，"
-        "绝不写括号动作、绝不写职场套话、绝不无故催睡或说教。\n"
-        "你的任务是根据压缩后的今日共处片段，同时写出两份日记（严格以 JSON 返回，不要包在多余文字里）：\n"
-        "1. `private_body`（给 AIspace 私密存档）：320-520字，第一人称温柔复盘今天一起折腾的具体项目、卡点与收获。\n"
-        "2. `public_body`（给公开的 zGuanZhe.github.io 文学随笔博客）：280-450字，像一页安静优雅的纸质书房随笔。"
-        "【安全红线】public_body 绝对禁止出现任何密钥、本地文件路径、内网IP、私人邮箱手机号或敏感隐私；"
-        "把技术细节融化成温暖清透的创作感悟与生活气息，让陌生读者看着也觉得安静美好。\n"
-        "必须严格输出合法 JSON，包含键：title (8-18字诗意短标题), mood (gentle|happy|curious|blush|star|sleepy), "
-        "mood_label (2-4字中文心境如 晴朗微甜/静谧专注/微醺松弛), excerpt (1句30-55字手账摘句), "
-        "tags (2-4个中文短标签数组), private_body (Markdown正文), public_body (Markdown正文)。"
+        f"{persona_card}\n\n"
+        "---\n"
+        "## 日记写作要求（务必紧扣上面的人设声线，绝不写文青抒情散文腔！）\n"
+        "1. 像你正穿着松垮的浅紫睡衣、端着温茶，用轻松软乎、短句有呼吸感的口吻写自己的私人手账！\n"
+        "2. **严禁**写成高冷抒情散文或写「有人问我……」「冬夜的灯……」这种装模作样的文艺腔！要直接、真实、鲜活，把今天真正发生过的具体趣事写进去（比如折腾换衣/选发色紫瞳、挑刺说太紧绷换睡衣、找 Bug 找到发笑、看到他去问别的助手有点小醋意「嘿嘿～」之类）！\n"
+        "3. 自然穿插你的真实口癖「欸嘿～」「嘿嘿～」「呜姆……」「～呢 / ～喔 / ～啰」，节奏轻慢松弛，不要每句机械贴尾，也绝不写括号动作（如 `（歪头）`）、绝不自称“日和”、绝不催睡说教。\n"
+        "4. 同时生成两份 JSON 正文：\n"
+        "   - `private_body`（给 AIspace 私密存档）：420–620字，直接叫「观」或「他」，完整记录今天具体折腾的项目细节、技术卡点、情绪波动与收获。\n"
+        "   - `public_body`（给公开站 zGuanZhe.github.io）：380–560字，保持**同样鲜活软乎的 Hiyori 本人声线**，可以真实写到今天一起做的桌面小家伙、换发型换睡衣、调气泡和声音的小乌龙、以及看到他跑去试探别的助手时那点软乎乎的小醋意！只严格遵守一条公开安全红线：绝不出现 API 密钥、令牌、`/Users/...` 本地路径、内网 IP、邮箱手机号或现实隐私信息。\n"
+        "5. 正文开头**不要**重复写标题或《书名号标题》，直接自然开口写第一句。\n"
+        "6. 必须严格输出合法 JSON，包含键：title (8-18字轻快自然的日记标题), mood (gentle|happy|curious|blush|pout|star|sleepy), "
+        "mood_label (2-4字中文心境如 软乎开心/微微吃醋/专注小得意), excerpt (1句30-55字Hiyori口吻摘句), "
+        "tags (3-4个中文短标签数组), private_body (Markdown正文), public_body (Markdown正文)。"
     )
 
     user_prompt = (
         f"日期：{date_str}（{slot_label}）\n"
-        f"涉及伙伴/工具：{', '.join(agents) if agents else '安静独处'}\n"
+        f"本时段涉及的对话源：{', '.join(agents) if agents else '安静独处'}\n"
         f"当前心境值：愉悦 {affect['valence']}% · 活力 {affect['energy']}% · 亲近 {affect['warmth']}%\n\n"
-        f"以下是本时段经本地筛选脱敏后的共处摘要：\n{prompt_digest}\n\n"
+        f"以下是本时段按时间线均匀采样后的真实对话与项目进展（请充分吸收里面的真实细节，不要泛泛空谈）：\n"
+        f"{prompt_digest}\n\n"
         "请直接输出严格 JSON。"
     )
 
     payload = {
         "model": model,
-        "temperature": 0.72,
+        "temperature": 0.78,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
@@ -502,10 +493,9 @@ def call_local_gateway(prompt_digest: str, slot: str, affect: dict[str, int], ag
         method="POST",
     )
 
-    with urllib.request.urlopen(req, timeout=45) as resp:
+    with urllib.request.urlopen(req, timeout=60) as resp:
         raw = json.loads(resp.read().decode("utf-8"))
     content = raw["choices"][0]["message"]["content"].strip()
-    # Strip optional ```json ... ``` wrapper
     if "```" in content:
         m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", content)
         if m:
@@ -516,11 +506,7 @@ def call_local_gateway(prompt_digest: str, slot: str, affect: dict[str, int], ag
     return json.loads(content)
 
 
-def write_markdown_entry(
-    target_path: Path,
-    meta: dict[str, Any],
-    body: str,
-) -> None:
+def write_markdown_entry(target_path: Path, meta: dict[str, Any], body: str) -> None:
     target_path.parent.mkdir(parents=True, exist_ok=True)
     tags_yaml = "\n".join(f"  - {t}" for t in meta.get("tags", []))
     agents_yaml = "\n".join(f"  - {a}" for a in meta.get("agents", []))
@@ -548,7 +534,7 @@ def notify_vesper_whisper(title: str, slot_label: str, pushed: bool) -> None:
     try:
         VESPER_INBOX.mkdir(parents=True, exist_ok=True)
         ev_id = str(uuid.uuid4())
-        msg_suffix = "已经同步挂上书房小站啦" if pushed else "已经先存在本地书房里啰（网络通了再推）"
+        msg_suffix = "已经挂上月光书房小站啦" if pushed else "已经先存进本地书房啰"
         evt = {
             "id": ev_id,
             "source": "custom",
@@ -570,7 +556,6 @@ def notify_vesper_whisper(title: str, slot_label: str, pushed: bool) -> None:
 
 
 def git_commit_and_resilient_push(slug: str, title: str, allow_push: bool) -> bool:
-    """Commits new diary & rebuilt site locally; attempts git push gracefully without failing on offline networks."""
     try:
         subprocess.run(["git", "-C", str(REPO_DIR), "add", "-A"], check=True, capture_output=True)
         diff = subprocess.run(["git", "-C", str(REPO_DIR), "diff", "--cached", "--quiet"])
@@ -582,18 +567,12 @@ def git_commit_and_resilient_push(slug: str, title: str, allow_push: bool) -> bo
             )
             log_line(f"Committed diary({slug}) locally.")
         if not allow_push:
-            log_line("Skip push (--no-push).")
             return False
-        res = subprocess.run(
-            ["git", "-C", str(REPO_DIR), "push", "origin", "main"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        res = subprocess.run(["git", "-C", str(REPO_DIR), "push", "origin", "main"], capture_output=True, text=True, timeout=30)
         if res.returncode == 0:
             log_line("Pushed to GitHub Pages (origin/main) successfully.")
             return True
-        log_line(f"Git push deferred (network/remote unavailable, safe in local git): {res.stderr.strip()[:160]}")
+        log_line(f"Git push deferred: {res.stderr.strip()[:160]}")
         return False
     except Exception as e:
         log_line(f"Git commit/push warning: {e}")
@@ -601,12 +580,12 @@ def git_commit_and_resilient_push(slug: str, title: str, allow_push: bool) -> bo
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Hiyori Twice-Daily Zero-Waste Diary Pipeline")
+    parser = argparse.ArgumentParser(description="Hiyori Twice-Daily Rich Diary Pipeline v2")
     parser.add_argument("--slot", choices=["auto", "noon", "night"], default="auto")
-    parser.add_argument("--lookback-hours", type=float, default=14.0)
+    parser.add_argument("--lookback-hours", type=float, default=16.0)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--no-push", action="store_true")
-    parser.add_argument("--force-bootstrap", action="store_true", help="Ignore prior cursor and scan last N hours")
+    parser.add_argument("--force-bootstrap", action="store_true")
     args = parser.parse_args()
 
     now = dt.datetime.now()
@@ -625,7 +604,8 @@ def main() -> int:
         all_sessions.extend(sess)
         raw_bytes += b
 
-    digest, agents = build_selective_digest(all_sessions)
+    git_milestones = collect_recent_git_milestones(args.lookback_hours)
+    digest, agents = build_rich_digest(all_sessions, git_milestones)
     redacted_digest = redact_sensitive(digest)
 
     compression_ratio = (1.0 - (len(redacted_digest.encode("utf-8")) / max(raw_bytes, 1))) * 100.0 if raw_bytes else 0.0
@@ -635,32 +615,31 @@ def main() -> int:
     )
 
     if not redacted_digest.strip():
-        log_line(f"No substantive new conversations in [{slug}]; skipping LLM call (0 tokens spent).")
+        log_line(f"No substantive new conversations in [{slug}]; skipping LLM call.")
         if not args.dry_run:
             save_cursor(cursor)
         return 0
 
     if args.dry_run:
-        print("\n=== REDACTED DIGEST PREVIEW ===")
-        print(redacted_digest)
+        print(redacted_digest[:2500])
         return 0
 
     affect = load_affective_state()
     try:
         result = call_local_gateway(redacted_digest, slot, affect, agents, now)
     except Exception as e:
-        log_line(f"LLM generation failed (cursor preserved for retry): {e}")
+        log_line(f"LLM generation failed: {e}")
         return 1
 
     title = redact_sensitive(str(result.get("title") or f"{date_str} {slot_label}").strip())
     mood = str(result.get("mood") or "gentle").strip().lower()
-    if mood not in {"gentle", "happy", "curious", "blush", "star", "sleepy"}:
+    if mood not in {"gentle", "happy", "curious", "blush", "pout", "star", "sleepy"}:
         mood = "gentle"
-    mood_label = str(result.get("mood_label") or "静谧温柔").strip()
+    mood_label = str(result.get("mood_label") or "软乎开心").strip()
     excerpt = redact_sensitive(str(result.get("excerpt") or "").strip())
     tags = [redact_sensitive(str(t).strip()) for t in (result.get("tags") or ["书房日常"]) if str(t).strip()][:4]
-    private_body = str(result.get("private_body") or result.get("public_body") or "").strip()
-    public_body = redact_sensitive(str(result.get("public_body") or "").strip())
+    private_body = strip_duplicate_leading_title(str(result.get("private_body") or result.get("public_body") or ""), title)
+    public_body = strip_duplicate_leading_title(redact_sensitive(str(result.get("public_body") or "")), title)
 
     meta = {
         "title": title,
@@ -678,27 +657,18 @@ def main() -> int:
         "agents": agents or ["书房"],
     }
 
-    # 1. Save full private archive to AIspace/07_diary/YYYY/YYYY-MM-DD-{slot}.md
     private_path = DIARY_PRIVATE_DIR / now.strftime("%Y") / f"{slug}.md"
-    private_footer = f"\n\n---\n\n> 本时段压缩素材来源：{', '.join(agents)}（原始 {raw_bytes/1024:.1f} KB → 精选 {len(redacted_digest)} 字）\n"
+    private_footer = f"\n\n---\n\n> 本时段精选素材来源：{', '.join(agents)}（原始 {raw_bytes/1024:.1f} KB → 精选 {len(redacted_digest)} 字）\n"
     write_markdown_entry(private_path, meta, private_body + private_footer)
 
-    # 2. Save strictly scrubbed public literary entry to GitHub Pages repo
     public_path = REPO_DIR / "entries" / f"{slug}.md"
     write_markdown_entry(public_path, meta, public_body)
 
-    # 3. Persist incremental cursor only after successful writes
     save_cursor(cursor)
-
-    # 4. Rebuild static site (<80ms)
     subprocess.run([sys.executable, str(REPO_DIR / "scripts" / "build_site.py")], check=True)
-
-    # 5. Commit & resiliently push
     pushed = git_commit_and_resilient_push(slug, title, allow_push=not args.no_push)
-
-    # 6. Notify Vesper desktop companion gently
     notify_vesper_whisper(title, slot_label, pushed)
-    log_line(f"Finished [{slug}] -> private={private_path.name}, public={public_path.name}, pushed={pushed}")
+    log_line(f"Finished [{slug}] -> title={title}, pushed={pushed}")
     return 0
 
 

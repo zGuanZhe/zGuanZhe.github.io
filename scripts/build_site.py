@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
 """
-Zero-dependency static site builder for https://zGuanZhe.github.io ("月光书房 · Hiyori 的陪伴手账").
-Reads Markdown+YAML entries from `entries/*.md` and generates:
-  - index.html
-  - posts/<slug>.html
-  - archive.html
-  - feed.xml
-  - .nojekyll
+High-craft static site builder for https://zGuanZhe.github.io ("月光书房 · Hiyori 的陪伴手账").
+Generates interactive starlight twilight glass pages, constellation mood calendar, live archive search, and RSS.
 """
 
 from __future__ import annotations
@@ -36,9 +31,9 @@ def parse_entry(path: Path) -> dict[str, Any]:
         "mood": "gentle",
         "mood_label": "静谧温柔",
         "excerpt": "",
-        "valence": 64,
-        "energy": 64,
-        "warmth": 60,
+        "valence": 68,
+        "energy": 66,
+        "warmth": 72,
         "created_at": "",
         "tags": [],
     }
@@ -114,10 +109,32 @@ def markdown_to_html(md: str) -> str:
     return "\n".join(out)
 
 
+def render_affect_meters(entry: dict[str, Any]) -> str:
+    return f"""
+    <div class="affect-meters">
+      <span class="affect-item">愉悦 <span class="affect-bar"><i style="width:{entry['valence']}%"></i></span> {entry['valence']}%</span>
+      <span class="affect-item">活力 <span class="affect-bar"><i style="width:{entry['energy']}%"></i></span> {entry['energy']}%</span>
+      <span class="affect-item">亲近 <span class="affect-bar"><i style="width:{entry['warmth']}%"></i></span> {entry['warmth']}%</span>
+    </div>
+    """
+
+
 def page_chrome(title: str, active_nav: str, prefix: str, main_html: str) -> str:
     full_title = f"{title} · {SITE_TITLE}" if title != SITE_TITLE else f"{SITE_TITLE} · Hiyori 的陪伴手账"
+    orbit_svg = """
+    <svg class="orbit-svg" viewBox="0 0 80 80" fill="none" aria-hidden="true">
+      <g class="orbit-ring-outer">
+        <circle cx="40" cy="40" r="37.5" stroke="currentColor" stroke-opacity="0.24" stroke-width="0.9" stroke-dasharray="3 5"/>
+        <circle cx="40" cy="2.5" r="2.2" fill="var(--accent)"/>
+      </g>
+      <g class="orbit-ring-inner">
+        <circle cx="40" cy="40" r="34" stroke="var(--accent)" stroke-opacity="0.32" stroke-width="0.7" stroke-dasharray="18 22"/>
+        <circle cx="74" cy="40" r="1.5" fill="var(--accent-bright)"/>
+      </g>
+    </svg>
+    """
     return f"""<!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -131,10 +148,15 @@ def page_chrome(title: str, active_nav: str, prefix: str, main_html: str) -> str
   <link rel="stylesheet" href="{prefix}styles.css" />
 </head>
 <body>
+  <canvas id="starlight-canvas" aria-hidden="true"></canvas>
+  <div class="reading-progress" aria-hidden="true"></div>
   <div class="page-shell">
-    <header class="masthead">
+    <header class="masthead glass-surface">
       <a class="brand" href="{prefix}index.html">
-        <img class="brand-avatar" src="{prefix}assets/hiyori-avatar.jpg" alt="Hiyori" width="54" height="54" />
+        <div class="medallion-wrap">
+          {orbit_svg}
+          <img class="brand-avatar" src="{prefix}assets/hiyori-avatar.jpg" alt="Hiyori" width="68" height="68" />
+        </div>
         <div>
           <h1 class="brand-title">{SITE_TITLE}</h1>
           <p class="brand-sub">{SITE_SUBTITLE}</p>
@@ -144,7 +166,7 @@ def page_chrome(title: str, active_nav: str, prefix: str, main_html: str) -> str
         <a class="nav-link {'active' if active_nav == 'home' else ''}" href="{prefix}index.html">手账</a>
         <a class="nav-link {'active' if active_nav == 'archive' else ''}" href="{prefix}archive.html">归档</a>
         <a class="nav-link" href="{prefix}feed.xml">RSS</a>
-        <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换明暗主题"></button>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换主题"></button>
       </nav>
     </header>
     <main>
@@ -167,7 +189,7 @@ def build_heatmap(entries: list[dict[str, Any]]) -> str:
         by_date.setdefault(e["date"], []).append(e)
 
     today = dt.date.today()
-    days_total = 112  # 16 weeks
+    days_total = 112
     start = today - dt.timedelta(days=days_total - 1)
     cells: list[str] = []
     for i in range(days_total):
@@ -175,19 +197,22 @@ def build_heatmap(entries: list[dict[str, Any]]) -> str:
         ds = d.isoformat()
         day_entries = by_date.get(ds, [])
         if not day_entries:
-            cells.append(f'<span class="heat-cell" data-level="0" title="{ds} · 静谧留白"></span>')
+            cells.append(f'<span class="heat-cell" data-level="0" data-date="{ds}" data-tip="安静留白的一天"></span>')
         else:
             latest = day_entries[0]
             warmth = max(e.get("warmth", 60) for e in day_entries)
             level = 3 if (len(day_entries) >= 2 or warmth >= 75) else (2 if warmth >= 62 else 1)
-            tip = html.escape(f"{ds} · {latest['title']} ({latest['mood_label']})")
-            cells.append(f'<a class="heat-cell" data-level="{level}" href="posts/{latest["slug"]}.html" title="{tip}"></a>')
+            tip = html.escape(f"{latest['title']} · {latest['mood_label']}（亲近 {warmth}%）")
+            cells.append(
+                f'<a class="heat-cell" data-level="{level}" data-date="{ds}" data-tip="{tip}" href="posts/{latest["slug"]}.html" aria-label="{tip}"></a>'
+            )
 
+    constellation_icon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round"><circle cx="5" cy="18" r="2"/><circle cx="12" cy="7" r="2"/><circle cx="19" cy="14" r="2"/><path d="M6.6 16.5 10.6 8.8M13.6 8.6 17.5 12.6"/></svg>'
     return f"""
-    <section class="calendar-section" aria-label="时光暮紫印记">
+    <section class="calendar-section glass-surface reveal" aria-label="时光暮紫印记">
       <div class="calendar-header">
-        <h2 class="calendar-title">时光暮紫印记</h2>
-        <span class="calendar-meta">近 16 周 · 共收录 {len(entries)} 篇手账</span>
+        <h2 class="calendar-title">{constellation_icon}<span>时光暮紫印记</span></h2>
+        <span class="calendar-meta">近 16 周 · 已收录 {len(entries)} 篇手账</span>
       </div>
       <div class="heatmap-grid">{''.join(cells)}</div>
     </section>
@@ -204,10 +229,8 @@ def build_site() -> None:
     (REPO_DIR / ".nojekyll").write_text("", encoding="utf-8")
 
     entries = [parse_entry(p) for p in ENTRIES_DIR.glob("*.md")]
-    # Sort newest first: date desc, night before noon
     entries.sort(key=lambda e: (e["date"], 1 if e["slot"] == "night" else 0, e["created_at"]), reverse=True)
 
-    # 1. Individual post pages
     for idx, entry in enumerate(entries):
         newer = entries[idx - 1] if idx > 0 else None
         older = entries[idx + 1] if idx + 1 < len(entries) else None
@@ -225,50 +248,41 @@ def build_site() -> None:
             )
 
         post_main = f"""
-        <article class="featured-entry" style="margin-top:34px">
+        <article class="featured-entry glass-surface reveal">
           <div class="entry-meta-row">
             <span>{html.escape(entry["date"])}</span>
             <span class="slot-pill">{html.escape(entry["slot_label"])}</span>
-            <span class="mood-pill">{html.escape(entry["mood_label"])}</span>
+            <span class="mood-pill"><i class="mood-pulse"></i>{html.escape(entry["mood_label"])}</span>
           </div>
           <h2 class="entry-title">{html.escape(entry["title"])}</h2>
           <div class="prose">{entry["body_html"]}</div>
           <div class="entry-footer">
             <div class="tag-row">{render_tags(entry["tags"], "../")}</div>
-            <div class="affect-readout">
-              <span>愉悦 {entry["valence"]}%</span>
-              <span>活力 {entry["energy"]}%</span>
-              <span>亲近 {entry["warmth"]}%</span>
-            </div>
+            {render_affect_meters(entry)}
           </div>
         </article>
-        <nav class="post-nav" aria-label="翻页">{''.join(nav_parts)}</nav>
+        <nav class="post-nav glass-surface reveal" aria-label="翻页">{''.join(nav_parts)}</nav>
         """
         (POSTS_DIR / f'{entry["slug"]}.html').write_text(
             page_chrome(entry["title"], "home", "../", post_main),
             encoding="utf-8",
         )
 
-    # 2. Index page
     heatmap_html = build_heatmap(entries)
     if entries:
         latest = entries[0]
         featured_html = f"""
-        <article class="featured-entry">
+        <article class="featured-entry glass-surface reveal">
           <div class="entry-meta-row">
             <span>{html.escape(latest["date"])}</span>
             <span class="slot-pill">{html.escape(latest["slot_label"])}</span>
-            <span class="mood-pill">{html.escape(latest["mood_label"])}</span>
+            <span class="mood-pill"><i class="mood-pulse"></i>{html.escape(latest["mood_label"])}</span>
           </div>
           <h2 class="entry-title"><a href="posts/{latest["slug"]}.html">{html.escape(latest["title"])}</a></h2>
           <div class="prose">{latest["body_html"]}</div>
           <div class="entry-footer">
             <div class="tag-row">{render_tags(latest["tags"], "")}</div>
-            <div class="affect-readout">
-              <span>愉悦 {latest["valence"]}%</span>
-              <span>活力 {latest["energy"]}%</span>
-              <span>亲近 {latest["warmth"]}%</span>
-            </div>
+            {render_affect_meters(latest)}
           </div>
         </article>
         """
@@ -286,11 +300,11 @@ def build_site() -> None:
                 """
                 for e in rest
             )
-            list_html = f'<div class="section-rule">往日手账</div><ul class="entry-list">{items_html}</ul>'
+            list_html = f'<div class="section-rule">往日手账</div><ul class="entry-list glass-surface reveal">{items_html}</ul>'
         else:
             list_html = ""
     else:
-        featured_html = '<p class="prose" style="color:var(--ink-muted)">书房才刚刚点亮灯，第一页手账正在落笔中呢。</p>'
+        featured_html = '<article class="featured-entry glass-surface"><p class="prose">书房刚点亮星灯，第一页手账正在落笔喔。</p></article>'
         list_html = ""
 
     (REPO_DIR / "index.html").write_text(
@@ -298,7 +312,6 @@ def build_site() -> None:
         encoding="utf-8",
     )
 
-    # 3. Archive page
     all_tags = sorted({t for e in entries for t in e["tags"]})
     filter_btns = ['<button class="filter-btn active" type="button" data-tag="all">全部</button>']
     filter_btns.extend(
@@ -318,15 +331,17 @@ def build_site() -> None:
         for e in entries
     )
     archive_main = f"""
-    <div class="filter-bar" aria-label="按标签筛选">{''.join(filter_btns)}</div>
-    <ul class="entry-list">{archive_items}</ul>
+    <section class="archive-controls glass-surface reveal">
+      <input id="archive-search" class="archive-search" type="search" placeholder="搜索手账标题、心境或关键词…" aria-label="搜索手账" />
+      <div class="filter-bar" aria-label="按标签筛选">{''.join(filter_btns)}</div>
+    </section>
+    <ul class="entry-list glass-surface reveal">{archive_items}</ul>
     """
     (REPO_DIR / "archive.html").write_text(
         page_chrome("归档", "archive", "", archive_main),
         encoding="utf-8",
     )
 
-    # 4. RSS 2.0 Feed
     rss_items = []
     for e in entries[:20]:
         link = f"{SITE_URL}/posts/{e['slug']}.html"
@@ -350,7 +365,7 @@ def build_site() -> None:
 </rss>
 """
     (REPO_DIR / "feed.xml").write_text(rss, encoding="utf-8")
-    print(f"Built site cleanly: {len(entries)} entries -> index.html, archive.html, posts/, feed.xml")
+    print(f"Built v2 high-craft site cleanly: {len(entries)} entries")
 
 
 if __name__ == "__main__":
