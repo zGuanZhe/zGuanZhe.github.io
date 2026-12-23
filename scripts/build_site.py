@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """
-Editorial Art-Book Static Site Builder v3 for https://zGuanZhe.github.io ("月光书房 · Hiyori 的陪伴手账").
-Asymmetric 2-column Japanese editorial layout with 4:5 portrait plate, ethereal moonlit bokeh canvas,
-bespoke wisteria book-seal mood stamps, 12-week compact mood matrix, and native MPA View Transitions.
+Editorial Art-Book Static Site Builder v3.5 for https://zGuanZhe.github.io ("月光书房 · Hiyori 的陪伴手账").
+Combines the asymmetric 2-column Japanese editorial art-book layout with refined high-craft interactive
+effects: interactive starlight gossamer constellation + water-bokeh canvas, holographic 3D foil portrait
+plate, live astronomical lunar-phase SVG, View Transition circular theme ripple, breathing wisteria mood
+seal, animated affective micro-meters, luminous 12-week constellation heatmap, and MPA View Transitions.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import html
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -110,13 +113,98 @@ def markdown_to_html(md: str) -> str:
     return "\n".join(out)
 
 
+def lunar_phase_info(date_str: str) -> tuple[str, float]:
+    """Compute approximate lunar phase name and normalized age [0, 1) for a YYYY-MM-DD date."""
+    try:
+        d = dt.date.fromisoformat(date_str)
+    except ValueError:
+        d = dt.date.today()
+    # Reference known New Moon: 2000-01-06 18:14 UTC
+    ref = dt.date(2000, 1, 6)
+    synodic = 29.53058867
+    age = ((d - ref).days % synodic) / synodic
+    if age < 0.03 or age >= 0.97:
+        return "朔月", age
+    if age < 0.22:
+        return "蛾眉月", age
+    if age < 0.28:
+        return "上弦月", age
+    if age < 0.47:
+        return "盈凸月", age
+    if age < 0.53:
+        return "望月", age
+    if age < 0.72:
+        return "亏凸月", age
+    if age < 0.78:
+        return "下弦月", age
+    return "残月", age
+
+
+def render_lunar_svg(age: float) -> str:
+    """Render a crisp geometric lunar-phase SVG disc with subtle celestial astrolabe ring."""
+    # Illuminated limb geometry using elliptical terminator
+    r = 7.2
+    cx, cy = 12.0, 12.0
+    # phase angle: 0=new, 0.5=full, 1=new
+    cos_p = math.cos(age * 2 * math.pi)
+    rx = abs(cos_p) * r
+    waxing = age < 0.5
+    if age < 0.03 or age >= 0.97:
+        lit_path = ""
+    elif 0.47 <= age <= 0.53:
+        lit_path = f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="var(--accent)" opacity="0.92"/>'
+    else:
+        sweep_outer = 1 if waxing else 0
+        # For crescent vs gibbous, inner sweep flips across quarter moon
+        if waxing:
+            sweep_inner = 0 if age < 0.25 else 1
+        else:
+            sweep_inner = 1 if age > 0.75 else 0
+        lit_path = (
+            f'<path d="M {cx} {cy - r:.2f} '
+            f'A {r:.2f} {r:.2f} 0 0 {sweep_outer} {cx} {cy + r:.2f} '
+            f'A {rx:.2f} {r:.2f} 0 0 {sweep_inner} {cx} {cy - r:.2f} Z" '
+            f'fill="var(--accent)" opacity="0.9"/>'
+        )
+    return (
+        '<svg class="lunar-svg" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">'
+        '<circle class="lunar-orbit" cx="12" cy="12" r="10.4" stroke="var(--hairline-strong)" stroke-width="0.7" stroke-dasharray="1.8 2.6"/>'
+        '<circle cx="12" cy="12" r="7.2" fill="var(--cell-0)" stroke="var(--hairline-strong)" stroke-width="0.8"/>'
+        f"{lit_path}"
+        "</svg>"
+    )
+
+
+def render_affect_meters(entry: dict[str, Any], compact: bool = False) -> str:
+    cls = "affect-meters compact" if compact else "affect-meters"
+    return f"""
+    <div class="{cls}" aria-label="心境读数">
+      <div class="affect-item">
+        <span class="affect-label">愉悦</span>
+        <span class="affect-bar"><i data-value="{entry['valence']}" style="--val:{entry['valence']}%"></i></span>
+        <strong class="affect-num">{entry['valence']}</strong>
+      </div>
+      <div class="affect-item">
+        <span class="affect-label">活力</span>
+        <span class="affect-bar"><i data-value="{entry['energy']}" style="--val:{entry['energy']}%"></i></span>
+        <strong class="affect-num">{entry['energy']}</strong>
+      </div>
+      <div class="affect-item">
+        <span class="affect-label">亲近</span>
+        <span class="affect-bar"><i data-value="{entry['warmth']}" style="--val:{entry['warmth']}%"></i></span>
+        <strong class="affect-num">{entry['warmth']}</strong>
+      </div>
+    </div>
+    """
+
+
 def build_rail_heatmap(entries: list[dict[str, Any]], prefix: str) -> str:
     by_date: dict[str, list[dict[str, Any]]] = {}
     for e in entries:
         by_date.setdefault(e["date"], []).append(e)
 
     today = dt.date.today()
-    days_total = 84  # crisp 12 weeks fitting the left editorial rail effortlessly
+    days_total = 84  # 12 weeks aligned cleanly to left editorial rail
     start = today - dt.timedelta(days=days_total - 1)
     cells: list[str] = []
     for i in range(days_total):
@@ -134,10 +222,16 @@ def build_rail_heatmap(entries: list[dict[str, Any]], prefix: str) -> str:
                 f'<a class="heat-cell" data-level="{level}" data-date="{ds}" data-tip="{tip}" href="{prefix}posts/{latest["slug"]}.html" aria-label="{tip}"></a>'
             )
 
+    constellation_icon = (
+        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" '
+        'stroke-width="1.6" stroke-linecap="round" aria-hidden="true">'
+        '<circle cx="5" cy="18" r="2"/><circle cx="12" cy="7" r="2"/><circle cx="19" cy="14" r="2"/>'
+        '<path d="M6.6 16.5 10.6 8.8M13.6 8.6 17.5 12.6"/></svg>'
+    )
     return f"""
-    <div class="rail-calendar" aria-label="十二周印记">
+    <div class="rail-calendar" aria-label="十二周星图印记">
       <div class="rail-label">
-        <span>十二周印记</span>
+        <span class="rail-label-title">{constellation_icon}<span>十二周印记</span></span>
         <span>{len(entries)} 篇</span>
       </div>
       <div class="heatmap-grid">{''.join(cells)}</div>
@@ -147,8 +241,10 @@ def build_rail_heatmap(entries: list[dict[str, Any]], prefix: str) -> str:
 
 def render_page(title: str, active_nav: str, prefix: str, entries: list[dict[str, Any]], canvas_html: str) -> str:
     full_title = f"{title} · {SITE_TITLE}" if title != SITE_TITLE else f"{SITE_TITLE} · Hiyori 的陪伴手账"
-    latest = entries[0] if entries else {"valence": 72, "energy": 68, "warmth": 78}
+    latest = entries[0] if entries else {"date": dt.date.today().isoformat(), "valence": 72, "energy": 68, "warmth": 78}
     heatmap_html = build_rail_heatmap(entries, prefix)
+    phase_name, phase_age = lunar_phase_info(latest["date"])
+    lunar_svg = render_lunar_svg(phase_age)
 
     return f"""<!doctype html>
 <html lang="zh-CN" data-theme="dark">
@@ -166,11 +262,13 @@ def render_page(title: str, active_nav: str, prefix: str, entries: list[dict[str
 </head>
 <body>
   <canvas id="moonlight-canvas" aria-hidden="true"></canvas>
+  <div class="cursor-aura" aria-hidden="true"></div>
   <div class="reading-beam" aria-hidden="true"></div>
   <div class="editorial-frame">
     <aside class="study-rail">
       <a class="plate-frame" href="{prefix}index.html" aria-label="回到月光书房首页">
         <img class="plate-img" src="{prefix}assets/hiyori-plate.jpg" alt="Hiyori" width="640" height="800" />
+        <div class="plate-foil" aria-hidden="true"></div>
         <div class="plate-vignette"></div>
         <div class="plate-caption">
           <span>Hiyori</span>
@@ -178,20 +276,21 @@ def render_page(title: str, active_nav: str, prefix: str, entries: list[dict[str
         </div>
       </a>
       <a class="site-brand" href="{prefix}index.html">
-        <h1 class="site-title">{SITE_TITLE}</h1>
+        <div class="brand-heading-row">
+          <h1 class="site-title">{SITE_TITLE}</h1>
+          <span class="lunar-badge" title="当夜月相：{phase_name}">{lunar_svg}<span>{phase_name}</span></span>
+        </div>
         <p class="site-bio">{SITE_BIO}</p>
       </a>
       <nav class="rail-nav" aria-label="主导航">
         <a class="rail-link {'active' if active_nav == 'home' else ''}" href="{prefix}index.html">手账</a>
         <a class="rail-link {'active' if active_nav == 'archive' else ''}" href="{prefix}archive.html">归档</a>
         <a class="rail-link" href="{prefix}feed.xml">RSS</a>
-        <button id="theme-toggle" class="theme-switch" type="button">纸面</button>
+        <button id="theme-toggle" class="theme-switch" type="button" aria-label="切换主题"></button>
       </nav>
       {heatmap_html}
-      <div class="rail-affect" aria-label="今日心境">
-        <span>愉悦 <strong>{latest['valence']}</strong></span>
-        <span>活力 <strong>{latest['energy']}</strong></span>
-        <span>亲近 <strong>{latest['warmth']}</strong></span>
+      <div class="rail-affect-wrap">
+        {render_affect_meters(latest, compact=True)}
       </div>
     </aside>
 
@@ -217,7 +316,7 @@ def render_article_block(entry: dict[str, Any], prefix: str, link_title: bool) -
     tags_html = "".join(f'<a class="tag-item" href="{prefix}archive.html">#{html.escape(t)}</a>' for t in entry["tags"])
 
     return f"""
-    <article class="reveal">
+    <article class="diary-article reveal">
       <header class="article-head">
         <div class="date-lockup">
           <span class="day-numeral">{html.escape(day_num)}</span>
@@ -226,13 +325,16 @@ def render_article_block(entry: dict[str, Any], prefix: str, link_title: bool) -
             <span>{html.escape(entry["slot_label"])}</span>
           </div>
         </div>
-        <span class="mood-seal">{html.escape(entry["mood_label"])}</span>
+        <span class="mood-seal">
+          <span class="mood-pulse" aria-hidden="true"></span>
+          <span>{html.escape(entry["mood_label"])}</span>
+        </span>
       </header>
       <h2 class="entry-title">{title_inner}</h2>
       <div class="prose">{entry["body_html"]}</div>
       <div class="entry-colophon">
         <div class="tag-list">{tags_html}</div>
-        <span>愉悦 {entry['valence']}% · 活力 {entry['energy']}% · 亲近 {entry['warmth']}%</span>
+        {render_affect_meters(entry, compact=False)}
       </div>
     </article>
     """
@@ -341,7 +443,7 @@ def build_site() -> None:
 </rss>
 """
     (REPO_DIR / "feed.xml").write_text(rss, encoding="utf-8")
-    print(f"Built v3 editorial site cleanly: {len(entries)} entries")
+    print(f"Built v3.5 editorial + interactive-craft site cleanly: {len(entries)} entries")
 
 
 if __name__ == "__main__":
