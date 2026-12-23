@@ -1,87 +1,70 @@
 (() => {
   const root = document.documentElement;
   const saved = localStorage.getItem("hiyori_diary_theme");
-  // Default to moonlit starlight study ("dark") to match Hiyori's twilight aesthetic.
   const initial = saved || "dark";
   root.setAttribute("data-theme", initial);
 
-  const toggleBtn = document.getElementById("theme-toggle");
-  if (toggleBtn) {
-    const syncIcon = () => {
+  const themeBtn = document.getElementById("theme-toggle");
+  if (themeBtn) {
+    const syncLabel = () => {
       const isLight = root.getAttribute("data-theme") === "light";
-      toggleBtn.setAttribute("aria-label", isLight ? "切换到星夜书房" : "切换到日间纸面");
-      toggleBtn.innerHTML = isLight
-        ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
-        : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>';
+      themeBtn.textContent = isLight ? "夜读" : "纸面";
+      themeBtn.setAttribute("aria-label", isLight ? "切换到深夜月光主题" : "切换到日间纸面主题");
     };
-    syncIcon();
-    toggleBtn.addEventListener("click", () => {
+    syncLabel();
+    themeBtn.addEventListener("click", () => {
       const next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
       root.setAttribute("data-theme", next);
       localStorage.setItem("hiyori_diary_theme", next);
-      syncIcon();
+      syncLabel();
     });
   }
 
-  // 1. Scroll-linked reading progress beam
-  const progressBar = document.querySelector(".reading-progress");
-  if (progressBar) {
-    const updateProgress = () => {
+  // Hairline scroll reading progress
+  const beam = document.querySelector(".reading-beam");
+  if (beam) {
+    const syncBeam = () => {
       const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      const pct = Math.min(100, Math.max(0, (window.scrollY / max) * 100));
-      progressBar.style.width = `${pct.toFixed(1)}%`;
+      beam.style.width = `${Math.min(100, Math.max(0, (window.scrollY / max) * 100)).toFixed(1)}%`;
     };
-    window.addEventListener("scroll", updateProgress, { passive: true });
-    updateProgress();
+    window.addEventListener("scroll", syncBeam, { passive: true });
+    syncBeam();
   }
 
-  // 2. Cursor-tracking ambient spotlight on glass surfaces
-  document.querySelectorAll(".glass-surface").forEach((el) => {
-    el.addEventListener("pointermove", (e) => {
-      const rect = el.getBoundingClientRect();
-      el.style.setProperty("--mx", `${e.clientX - rect.left}px`);
-      el.style.setProperty("--my", `${e.clientY - rect.top}px`);
-    });
-  });
-
-  // 3. Subtle 3D perspective tilt on Hiyori's celestial medallion
-  const medallion = document.querySelector(".medallion-wrap");
-  if (medallion && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    medallion.addEventListener("pointermove", (e) => {
-      const r = medallion.getBoundingClientRect();
+  // Restrained 3D gallery-plate parallax on Hiyori portrait
+  const plate = document.querySelector(".plate-frame");
+  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (plate && !reducedMotion) {
+    plate.addEventListener("pointermove", (e) => {
+      const r = plate.getBoundingClientRect();
       const nx = ((e.clientX - r.left) / r.width - 0.5) * 2;
       const ny = ((e.clientY - r.top) / r.height - 0.5) * 2;
-      medallion.style.transform = `perspective(420px) rotateY(${(nx * 14).toFixed(1)}deg) rotateX(${(-ny * 14).toFixed(1)}deg) scale(1.04)`;
+      plate.style.transform = `perspective(700px) rotateY(${(nx * 5.5).toFixed(2)}deg) rotateX(${(-ny * 5.5).toFixed(2)}deg)`;
     });
-    medallion.addEventListener("pointerleave", () => {
-      medallion.style.transform = "";
+    plate.addEventListener("pointerleave", () => {
+      plate.style.transform = "";
     });
   }
 
-  // 4. Interactive floating glass tooltip on constellation heatmap
+  // Floating tooltip on 12-week mood matrix
   const cells = document.querySelectorAll(".heat-cell[data-tip]");
   if (cells.length) {
     const tip = document.createElement("div");
     tip.className = "heat-tooltip";
     document.body.appendChild(tip);
-
     cells.forEach((cell) => {
       cell.addEventListener("pointerenter", () => {
-        const date = cell.getAttribute("data-date") || "";
-        const text = cell.getAttribute("data-tip") || "";
-        tip.innerHTML = `<span class="heat-tooltip-date">${date}</span><span>${text}</span>`;
+        tip.innerHTML = `<span class="heat-tooltip-date">${cell.getAttribute("data-date") || ""}</span><span>${cell.getAttribute("data-tip") || ""}</span>`;
         const r = cell.getBoundingClientRect();
         tip.style.left = `${r.left + r.width / 2}px`;
         tip.style.top = `${r.top}px`;
         tip.classList.add("visible");
       });
-      cell.addEventListener("pointerleave", () => {
-        tip.classList.remove("visible");
-      });
+      cell.addEventListener("pointerleave", () => tip.classList.remove("visible"));
     });
   }
 
-  // 5. Staggered scroll-reveal
+  // Gentle scroll reveal
   const reveals = document.querySelectorAll(".reveal");
   if ("IntersectionObserver" in window && reveals.length) {
     const io = new IntersectionObserver(
@@ -93,138 +76,124 @@
           }
         });
       },
-      { threshold: 0.08 }
+      { threshold: 0.05 }
     );
     reveals.forEach((el) => io.observe(el));
   } else {
     reveals.forEach((el) => el.classList.add("in-view"));
   }
 
-  // 6. Archive live search & tag filtering
-  const filterBtns = document.querySelectorAll(".filter-btn");
+  // Archive search + tag filter
   const searchInput = document.getElementById("archive-search");
-  const items = document.querySelectorAll(".entry-item[data-tags]");
+  const filterBtns = document.querySelectorAll(".filter-btn");
+  const rows = document.querySelectorAll(".ledger-row[data-tags]");
   let activeTag = "all";
-
-  const applyArchiveFilter = () => {
+  const filterArchive = () => {
     const q = (searchInput ? searchInput.value : "").trim().toLowerCase();
-    items.forEach((item) => {
-      const tags = (item.getAttribute("data-tags") || "").split(",");
-      const haystack = (item.textContent || "").toLowerCase();
-      const matchTag = activeTag === "all" || tags.includes(activeTag);
-      const matchSearch = !q || haystack.includes(q);
-      item.style.display = matchTag && matchSearch ? "" : "none";
+    rows.forEach((row) => {
+      const tags = (row.getAttribute("data-tags") || "").split(",");
+      const text = (row.textContent || "").toLowerCase();
+      row.style.display = (activeTag === "all" || tags.includes(activeTag)) && (!q || text.includes(q)) ? "" : "none";
     });
   };
-
   filterBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       activeTag = btn.getAttribute("data-tag") || "all";
       filterBtns.forEach((b) => b.classList.toggle("active", b === btn));
-      applyArchiveFilter();
+      filterArchive();
     });
   });
-  if (searchInput) {
-    searchInput.addEventListener("input", applyArchiveFilter);
-  }
+  if (searchInput) searchInput.addEventListener("input", filterArchive);
 
-  // 7. Interactive 60fps Starlight & Moonlit Constellation Canvas
-  const canvas = document.getElementById("starlight-canvas");
-  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // Ethereal Moonlit Water-Light Bokeh Canvas (echoing rh2.png poolside moonlight, zero spiderweb clutter)
+  const canvas = document.getElementById("moonlight-canvas");
   if (canvas && !reducedMotion) {
     const ctx = canvas.getContext("2d");
-    let width = 0;
-    let height = 0;
+    let w = 0, h = 0;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
-    let mouse = { x: -9999, y: -9999 };
-    const count = 64;
-    const stars = [];
+    let targetPx = 0, targetPy = 0, px = 0, py = 0;
 
     const resize = () => {
-      width = window.innerWidth;
-      height = window.innerHeight;
+      w = window.innerWidth;
+      h = window.innerHeight;
       dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
     window.addEventListener("resize", resize);
     window.addEventListener("pointermove", (e) => {
-      mouse.x = e.clientX;
-      mouse.y = e.clientY;
+      targetPx = (e.clientX / Math.max(1, w) - 0.5) * 28;
+      targetPy = (e.clientY / Math.max(1, h) - 0.5) * 22;
     }, { passive: true });
-    window.addEventListener("pointerleave", () => {
-      mouse.x = -9999;
-      mouse.y = -9999;
-    });
 
-    for (let i = 0; i < count; i++) {
-      stars.push({
-        x: Math.random() * width,
-        y: Math.random() * height,
-        vx: (Math.random() - 0.5) * 0.16,
-        vy: -0.05 - Math.random() * 0.14,
-        r: 0.8 + Math.random() * 1.7,
-        phase: Math.random() * Math.PI * 2,
-        speed: 0.008 + Math.random() * 0.015,
-        hue: Math.random() < 0.55 ? "186, 162, 255" : "156, 194, 255",
-      });
-    }
+    // Soft layered moonlit bokeh orbs + delicate distant starlight motes
+    const orbs = Array.from({ length: 14 }, (_, i) => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      r: 42 + Math.random() * 110,
+      vx: (Math.random() - 0.5) * 0.14,
+      vy: -0.06 - Math.random() * 0.10,
+      depth: 0.35 + (i % 4) * 0.25,
+      phase: Math.random() * Math.PI * 2,
+      speed: 0.004 + Math.random() * 0.007,
+      tint: i % 2 === 0 ? [154, 122, 248] : [118, 162, 250],
+    }));
+
+    const motes = Array.from({ length: 28 }, () => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      r: 0.7 + Math.random() * 1.3,
+      vy: -0.04 - Math.random() * 0.09,
+      phase: Math.random() * Math.PI * 2,
+      speed: 0.012 + Math.random() * 0.018,
+    }));
 
     const tick = () => {
-      ctx.clearRect(0, 0, width, height);
+      ctx.clearRect(0, 0, w, h);
+      px += (targetPx - px) * 0.035;
+      py += (targetPy - py) * 0.035;
       const isLight = root.getAttribute("data-theme") === "light";
-      const baseAlpha = isLight ? 0.34 : 0.72;
 
-      for (let i = 0; i < stars.length; i++) {
-        const s = stars[i];
-        s.x += s.vx;
-        s.y += s.vy;
-        s.phase += s.speed;
-        if (s.y < -12) { s.y = height + 12; s.x = Math.random() * width; }
-        if (s.x < -12) s.x = width + 12;
-        if (s.x > width + 12) s.x = -12;
+      for (const o of orbs) {
+        o.x += o.vx;
+        o.y += o.vy;
+        o.phase += o.speed;
+        if (o.y < -o.r * 1.4) { o.y = h + o.r * 1.2; o.x = Math.random() * w; }
+        if (o.x < -o.r * 1.4) o.x = w + o.r;
+        if (o.x > w + o.r * 1.4) o.x = -o.r;
 
-        const twinkle = 0.45 + 0.55 * Math.sin(s.phase);
-        const rgb = isLight ? "104, 72, 184" : s.hue;
+        const cx = o.x + px * o.depth;
+        const cy = o.y + py * o.depth;
+        const pulse = 0.65 + 0.35 * Math.sin(o.phase);
+        const alpha = (isLight ? 0.048 : 0.062) * pulse;
+        const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, o.r);
+        grad.addColorStop(0, `rgba(${o.tint[0]}, ${o.tint[1]}, ${o.tint[2]}, ${alpha.toFixed(4)})`);
+        grad.addColorStop(1, `rgba(${o.tint[0]}, ${o.tint[1]}, ${o.tint[2]}, 0)`);
+        ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${rgb}, ${(baseAlpha * twinkle).toFixed(3)})`;
+        ctx.arc(cx, cy, o.r, 0, Math.PI * 2);
         ctx.fill();
-
-        // Subtle constellation filament near cursor
-        const dxm = s.x - mouse.x;
-        const dym = s.y - mouse.y;
-        const distM = Math.hypot(dxm, dym);
-        if (distM < 170) {
-          ctx.beginPath();
-          ctx.moveTo(s.x, s.y);
-          ctx.lineTo(mouse.x, mouse.y);
-          ctx.strokeStyle = `rgba(${rgb}, ${((1 - distM / 170) * (isLight ? 0.16 : 0.28)).toFixed(3)})`;
-          ctx.lineWidth = 0.75;
-          ctx.stroke();
-
-          for (let j = i + 1; j < stars.length; j++) {
-            const o = stars[j];
-            const d = Math.hypot(s.x - o.x, s.y - o.y);
-            if (d < 120) {
-              ctx.beginPath();
-              ctx.moveTo(s.x, s.y);
-              ctx.lineTo(o.x, o.y);
-              ctx.strokeStyle = `rgba(${rgb}, ${((1 - d / 120) * (isLight ? 0.12 : 0.22)).toFixed(3)})`;
-              ctx.lineWidth = 0.65;
-              ctx.stroke();
-            }
-          }
-        }
       }
+
+      for (const m of motes) {
+        m.y += m.vy;
+        m.phase += m.speed;
+        if (m.y < -8) { m.y = h + 8; m.x = Math.random() * w; }
+        const a = (isLight ? 0.22 : 0.48) * (0.35 + 0.65 * Math.sin(m.phase));
+        ctx.fillStyle = isLight ? `rgba(94, 65, 163, ${a.toFixed(3)})` : `rgba(214, 200, 255, ${a.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(m.x + px * 0.4, m.y + py * 0.4, m.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   }
 
-  // 8. Keyboard prev/next on reading pages
+  // Keyboard navigation on reading pages
   document.addEventListener("keydown", (e) => {
     if (e.target && ["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
     if (e.key === "ArrowLeft") {
