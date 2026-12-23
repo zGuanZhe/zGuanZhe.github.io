@@ -161,7 +161,9 @@
   });
   if (searchInput) searchInput.addEventListener("input", filterArchive);
 
-  // 8. Hybrid 60fps Canvas: Moonlit Water-Bokeh + Interactive Starlight Gossamer Constellation + Click Ripple
+  // 8. Studio-Grade Celestial Night Sky Canvas:
+  //    Diagonal Milky Way nebula mist + 3-depth spectral starfield + 4-point optical diffraction spikes +
+  //    periodic graceful shooting stars + pointer-awakened gossamer constellation + click starlight ripples
   const canvas = document.getElementById("moonlight-canvas");
   if (canvas && !reducedMotion) {
     const ctx = canvas.getContext("2d");
@@ -170,6 +172,8 @@
     let mouse = { x: -9999, y: -9999 };
     let targetPx = 0, targetPy = 0, px = 0, py = 0;
     const ripples = [];
+    const clickSparks = [];
+    const meteors = [];
 
     const resize = () => {
       w = window.innerWidth;
@@ -186,8 +190,8 @@
       (e) => {
         mouse.x = e.clientX;
         mouse.y = e.clientY;
-        targetPx = (e.clientX / Math.max(1, w) - 0.5) * 26;
-        targetPy = (e.clientY / Math.max(1, h) - 0.5) * 20;
+        targetPx = (e.clientX / Math.max(1, w) - 0.5) * 34;
+        targetPy = (e.clientY / Math.max(1, h) - 0.5) * 26;
       },
       { passive: true }
     );
@@ -197,65 +201,171 @@
     });
     window.addEventListener("pointerdown", (e) => {
       if (e.target && e.target.closest && e.target.closest("a, button, input")) return;
-      ripples.push({ x: e.clientX, y: e.clientY, r: 6, maxR: 135, alpha: 0.42 });
+      ripples.push({ x: e.clientX, y: e.clientY, r: 5, maxR: 140, alpha: 0.44 });
+      for (let k = 0; k < 7; k++) {
+        const angle = (Math.PI * 2 * k) / 7 + Math.random() * 0.5;
+        const spd = 0.55 + Math.random() * 1.1;
+        clickSparks.push({
+          x: e.clientX,
+          y: e.clientY,
+          vx: Math.cos(angle) * spd,
+          vy: Math.sin(angle) * spd - 0.35,
+          r: 0.9 + Math.random() * 1.2,
+          life: 1.0,
+          decay: 0.018 + Math.random() * 0.014,
+          hue: Math.random() < 0.6 ? "214, 198, 255" : "162, 206, 255",
+        });
+      }
     });
 
-    // Soft layered moonlit bokeh blooms
-    const orbs = Array.from({ length: 10 }, (_, i) => ({
-      x: Math.random() * w,
-      y: Math.random() * h,
-      r: 55 + Math.random() * 115,
-      vx: (Math.random() - 0.5) * 0.12,
-      vy: -0.04 - Math.random() * 0.08,
-      depth: 0.35 + (i % 4) * 0.22,
-      phase: Math.random() * Math.PI * 2,
-      speed: 0.004 + Math.random() * 0.006,
-      tint: i % 2 === 0 ? [154, 122, 248] : [118, 162, 250],
-    }));
+    // Diagonal Milky Way nebula clouds (anchored to gentle band from lower-left to upper-right)
+    const nebulae = Array.from({ length: 11 }, (_, i) => {
+      const t = i / 10;
+      return {
+        nx: 0.08 + t * 0.88 + (Math.random() - 0.5) * 0.14,
+        ny: 0.86 - t * 0.78 + (Math.random() - 0.5) * 0.16,
+        r: 120 + Math.random() * 190,
+        depth: 0.18 + (i % 3) * 0.16,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.0025 + Math.random() * 0.004,
+        tint: i % 3 === 0 ? [138, 102, 246] : i % 3 === 1 ? [98, 148, 252] : [178, 134, 248],
+      };
+    });
 
-    // Twinkling starlight nodes that weave gossamer threads strictly near the live cursor
-    const stars = Array.from({ length: 56 }, () => ({
-      x: Math.random() * w,
-      y: Math.random() * h,
-      vx: (Math.random() - 0.5) * 0.15,
-      vy: -0.04 - Math.random() * 0.12,
-      r: 0.75 + Math.random() * 1.45,
-      phase: Math.random() * Math.PI * 2,
-      speed: 0.009 + Math.random() * 0.016,
-      hue: Math.random() < 0.58 ? "192, 170, 255" : "152, 192, 255",
-    }));
+    // Spectral palettes mimicking real night sky temperatures
+    const starPalette = [
+      "236, 242, 255", // moonlit ice-white
+      "198, 180, 255", // twilight lavender
+      "158, 196, 255", // sapphire blue
+      "218, 212, 255", // silver-violet
+      "255, 236, 204", // rare warm starlight gold
+    ];
+    const pickSpectral = () => {
+      const roll = Math.random();
+      if (roll < 0.34) return starPalette[0];
+      if (roll < 0.64) return starPalette[1];
+      if (roll < 0.86) return starPalette[2];
+      if (roll < 0.95) return starPalette[3];
+      return starPalette[4];
+    };
 
-    const tick = () => {
+    // 3-plane parallax starfield (165 stars: far dust, mid stars, hero diffraction stars)
+    const stars = [];
+    const addStar = (tier) => {
+      // Slightly denser near diagonal Milky Way band for organic astronomy feel
+      let x = Math.random() * w;
+      let y = Math.random() * h;
+      if (tier === 0 && Math.random() < 0.52) {
+        const t = Math.random();
+        x = (0.04 + t * 0.94 + (Math.random() - 0.5) * 0.28) * w;
+        y = (0.92 - t * 0.86 + (Math.random() - 0.5) * 0.26) * h;
+      }
+      const depth = tier === 0 ? 0.12 : tier === 1 ? 0.34 : 0.62;
+      const r = tier === 0 ? 0.45 + Math.random() * 0.65 : tier === 1 ? 0.95 + Math.random() * 0.9 : 1.55 + Math.random() * 0.95;
+      stars.push({
+        tier,
+        x,
+        y,
+        vx: (Math.random() - 0.5) * (tier === 0 ? 0.04 : 0.11),
+        vy: -(tier === 0 ? 0.015 : 0.045) - Math.random() * (tier === 0 ? 0.025 : 0.075),
+        r,
+        depth,
+        phase: Math.random() * Math.PI * 2,
+        phase2: Math.random() * Math.PI * 2,
+        speed: 0.008 + Math.random() * (tier === 2 ? 0.022 : 0.015),
+        hue: pickSpectral(),
+        interactive: tier >= 1,
+      });
+    };
+
+    for (let i = 0; i < 96; i++) addStar(0);
+    for (let i = 0; i < 55; i++) addStar(1);
+    for (let i = 0; i < 14; i++) addStar(2);
+
+    // Shooting star spawner (graceful diagonal streak across upper sky)
+    let nextMeteorAt = performance.now() + 900;
+    const spawnMeteor = () => {
+      const fromRight = Math.random() < 0.68;
+      const startX = fromRight ? w * (0.48 + Math.random() * 0.48) : w * (0.06 + Math.random() * 0.42);
+      const startY = h * (0.04 + Math.random() * 0.30);
+      const angle = fromRight ? Math.PI * (0.74 + Math.random() * 0.10) : Math.PI * (0.16 + Math.random() * 0.10);
+      const speed = 9.5 + Math.random() * 5.5;
+      meteors.push({
+        x: startX,
+        y: startY,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        len: 105 + Math.random() * 85,
+        life: 0,
+        maxLife: 38 + Math.random() * 24,
+        hue: Math.random() < 0.55 ? "214, 200, 255" : "172, 210, 255",
+      });
+    };
+
+    const drawDiffractionStar = (x, y, radius, rgb, alpha, glowScale) => {
+      // Soft halo bloom
+      const halo = ctx.createRadialGradient(x, y, 0, x, y, radius * glowScale);
+      halo.addColorStop(0, `rgba(${rgb}, ${(alpha * 0.92).toFixed(3)})`);
+      halo.addColorStop(0.28, `rgba(${rgb}, ${(alpha * 0.32).toFixed(3)})`);
+      halo.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(x, y, radius * glowScale, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crisp 4-point optical diffraction spikes
+      const spikeLen = radius * (4.6 + alpha * 3.0);
+      ctx.save();
+      ctx.translate(x, y);
+      for (let axis = 0; axis < 2; axis++) {
+        const g = ctx.createLinearGradient(-spikeLen, 0, spikeLen, 0);
+        g.addColorStop(0, `rgba(${rgb}, 0)`);
+        g.addColorStop(0.42, `rgba(${rgb}, ${(alpha * 0.38).toFixed(3)})`);
+        g.addColorStop(0.5, `rgba(255, 255, 255, ${(alpha * 0.95).toFixed(3)})`);
+        g.addColorStop(0.58, `rgba(${rgb}, ${(alpha * 0.38).toFixed(3)})`);
+        g.addColorStop(1, `rgba(${rgb}, 0)`);
+        ctx.strokeStyle = g;
+        ctx.lineWidth = axis === 0 ? 1.0 : 0.85;
+        ctx.beginPath();
+        ctx.moveTo(-spikeLen, 0);
+        ctx.lineTo(spikeLen, 0);
+        ctx.stroke();
+        ctx.rotate(Math.PI / 2);
+      }
+      ctx.restore();
+
+      // Hot pinpoint core
+      ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, alpha * 1.15).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 0.65, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    const tick = (now) => {
       ctx.clearRect(0, 0, w, h);
       px += (targetPx - px) * 0.035;
       py += (targetPy - py) * 0.035;
       const isLight = root.getAttribute("data-theme") === "light";
 
-      // Layer A: Soft ambient water-moonlight bokeh
-      for (const o of orbs) {
-        o.x += o.vx;
-        o.y += o.vy;
-        o.phase += o.speed;
-        if (o.y < -o.r * 1.4) { o.y = h + o.r * 1.2; o.x = Math.random() * w; }
-        if (o.x < -o.r * 1.4) o.x = w + o.r;
-        if (o.x > w + o.r * 1.4) o.x = -o.r;
-
-        const cx = o.x + px * o.depth;
-        const cy = o.y + py * o.depth;
-        const pulse = 0.65 + 0.35 * Math.sin(o.phase);
-        const alpha = (isLight ? 0.045 : 0.068) * pulse;
-        const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, o.r);
-        grad.addColorStop(0, `rgba(${o.tint[0]}, ${o.tint[1]}, ${o.tint[2]}, ${alpha.toFixed(4)})`);
-        grad.addColorStop(1, `rgba(${o.tint[0]}, ${o.tint[1]}, ${o.tint[2]}, 0)`);
+      // Layer A: Subtle diagonal Milky Way cosmic mist
+      for (const n of nebulae) {
+        n.phase += n.speed;
+        const cx = n.nx * w + px * n.depth;
+        const cy = n.ny * h + py * n.depth;
+        const pulse = 0.72 + 0.28 * Math.sin(n.phase);
+        const alpha = (isLight ? 0.032 : 0.058) * pulse;
+        const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, n.r);
+        grad.addColorStop(0, `rgba(${n.tint[0]}, ${n.tint[1]}, ${n.tint[2]}, ${alpha.toFixed(4)})`);
+        grad.addColorStop(0.55, `rgba(${n.tint[0]}, ${n.tint[1]}, ${n.tint[2]}, ${(alpha * 0.35).toFixed(4)})`);
+        grad.addColorStop(1, `rgba(${n.tint[0]}, ${n.tint[1]}, ${n.tint[2]}, 0)`);
         ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.arc(cx, cy, o.r, 0, Math.PI * 2);
+        ctx.arc(cx, cy, n.r, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Layer B: Starlight particles + pointer-awakened gossamer constellation threads
-      const baseAlpha = isLight ? 0.34 : 0.72;
-      const linkRadius = 168;
+      // Layer B: Multi-depth parallax starfield + cursor-awakened gossamer constellation
+      const linkRadius = 176;
       const nearStars = [];
 
       for (let i = 0; i < stars.length; i++) {
@@ -263,42 +373,67 @@
         s.x += s.vx;
         s.y += s.vy;
         s.phase += s.speed;
-        if (s.y < -12) { s.y = h + 12; s.x = Math.random() * w; }
-        if (s.x < -12) s.x = w + 12;
-        if (s.x > w + 12) s.x = -12;
+        s.phase2 += s.speed * 0.57;
+        if (s.y < -14) { s.y = h + 14; s.x = Math.random() * w; }
+        if (s.x < -14) s.x = w + 14;
+        if (s.x > w + 14) s.x = -14;
 
-        const sx = s.x + px * 0.22;
-        const sy = s.y + py * 0.22;
-        const twinkle = 0.42 + 0.58 * Math.sin(s.phase);
+        const sx = s.x + px * s.depth;
+        const sy = s.y + py * s.depth;
+        // Organic dual-harmonic scintillation
+        const twinkle = 0.38 + 0.42 * Math.sin(s.phase) + 0.20 * Math.sin(s.phase2);
+        const clampedTwinkle = Math.max(0.18, Math.min(1, twinkle));
         const rgb = isLight ? "96, 68, 174" : s.hue;
 
-        ctx.beginPath();
-        ctx.arc(sx, sy, s.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${rgb}, ${(baseAlpha * twinkle).toFixed(3)})`;
-        ctx.fill();
-
-        const distM = Math.hypot(sx - mouse.x, sy - mouse.y);
-        if (distM < linkRadius) {
-          const proximity = 1 - distM / linkRadius;
-          const fade = proximity * proximity;
+        if (s.tier === 2 && !isLight) {
+          drawDiffractionStar(sx, sy, s.r, rgb, 0.88 * clampedTwinkle, 5.2);
+        } else if (s.tier === 1) {
+          const a = (isLight ? 0.32 : 0.78) * clampedTwinkle;
+          if (!isLight) {
+            const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, s.r * 3.4);
+            glow.addColorStop(0, `rgba(${rgb}, ${(a * 0.55).toFixed(3)})`);
+            glow.addColorStop(1, `rgba(${rgb}, 0)`);
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(sx, sy, s.r * 3.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.fillStyle = `rgba(${rgb}, ${a.toFixed(3)})`;
           ctx.beginPath();
-          ctx.moveTo(sx, sy);
-          ctx.lineTo(mouse.x, mouse.y);
-          ctx.strokeStyle = `rgba(${rgb}, ${(fade * (isLight ? 0.18 : 0.30)).toFixed(3)})`;
-          ctx.lineWidth = 0.72;
-          ctx.stroke();
-          nearStars.push({ sx, sy, rgb, fade });
+          ctx.arc(sx, sy, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          const a = (isLight ? 0.18 : 0.52) * clampedTwinkle;
+          ctx.fillStyle = `rgba(${rgb}, ${a.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        if (s.interactive) {
+          const distM = Math.hypot(sx - mouse.x, sy - mouse.y);
+          if (distM < linkRadius) {
+            const proximity = 1 - distM / linkRadius;
+            const fade = proximity * proximity;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(mouse.x, mouse.y);
+            ctx.strokeStyle = `rgba(${rgb}, ${(fade * (isLight ? 0.18 : 0.32)).toFixed(3)})`;
+            ctx.lineWidth = 0.72;
+            ctx.stroke();
+            nearStars.push({ sx, sy, rgb, fade });
+          }
         }
       }
 
-      // Connect nearby stars within the pointer constellation pocket
+      // Gossamer web between stars inside cursor pocket
       for (let i = 0; i < nearStars.length; i++) {
         const a = nearStars[i];
         for (let j = i + 1; j < nearStars.length; j++) {
           const b = nearStars[j];
           const d = Math.hypot(a.sx - b.sx, a.sy - b.sy);
-          if (d < 124) {
-            const alpha = (1 - d / 124) * Math.min(a.fade, b.fade) * (isLight ? 0.16 : 0.28);
+          if (d < 130) {
+            const alpha = (1 - d / 130) * Math.min(a.fade, b.fade) * (isLight ? 0.16 : 0.30);
             ctx.beginPath();
             ctx.moveTo(a.sx, a.sy);
             ctx.lineTo(b.sx, b.sy);
@@ -309,7 +444,49 @@
         }
       }
 
-      // Layer C: Gentle moonlit water-ripple rings on background click
+      // Layer C: Periodic graceful shooting stars (dark sky only)
+      if (!isLight && now >= nextMeteorAt) {
+        spawnMeteor();
+        nextMeteorAt = now + 4800 + Math.random() * 5600;
+      }
+      for (let i = meteors.length - 1; i >= 0; i--) {
+        const m = meteors[i];
+        m.x += m.vx;
+        m.y += m.vy;
+        m.life += 1;
+        const progress = m.life / m.maxLife;
+        if (progress >= 1 || m.x < -200 || m.x > w + 200 || m.y > h + 200) {
+          meteors.splice(i, 1);
+          continue;
+        }
+        const env = Math.sin(progress * Math.PI); // smooth fade-in and fade-out
+        const mag = Math.hypot(m.vx, m.vy) || 1;
+        const tailX = m.x - (m.vx / mag) * m.len * (0.65 + 0.35 * env);
+        const tailY = m.y - (m.vy / mag) * m.len * (0.65 + 0.35 * env);
+        const grad = ctx.createLinearGradient(m.x, m.y, tailX, tailY);
+        grad.addColorStop(0, `rgba(255, 255, 255, ${(0.92 * env).toFixed(3)})`);
+        grad.addColorStop(0.22, `rgba(${m.hue}, ${(0.62 * env).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${m.hue}, 0)`);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 1.65;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(m.x, m.y);
+        ctx.lineTo(tailX, tailY);
+        ctx.stroke();
+
+        // Luminous meteor head flare
+        const headGlow = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, 7);
+        headGlow.addColorStop(0, `rgba(255, 255, 255, ${(0.95 * env).toFixed(3)})`);
+        headGlow.addColorStop(0.45, `rgba(${m.hue}, ${(0.45 * env).toFixed(3)})`);
+        headGlow.addColorStop(1, `rgba(${m.hue}, 0)`);
+        ctx.fillStyle = headGlow;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Layer D: Click water-moonlight ripples & stardust sparks
       for (let i = ripples.length - 1; i >= 0; i--) {
         const rp = ripples[i];
         rp.r += (rp.maxR - rp.r) * 0.065 + 0.9;
@@ -324,6 +501,24 @@
         ctx.strokeStyle = `rgba(${rgb}, ${rp.alpha.toFixed(3)})`;
         ctx.lineWidth = 1;
         ctx.stroke();
+      }
+
+      for (let i = clickSparks.length - 1; i >= 0; i--) {
+        const sp = clickSparks[i];
+        sp.x += sp.vx;
+        sp.y += sp.vy;
+        sp.vx *= 0.97;
+        sp.vy *= 0.97;
+        sp.life -= sp.decay;
+        if (sp.life <= 0) {
+          clickSparks.splice(i, 1);
+          continue;
+        }
+        const rgb = isLight ? "96, 68, 174" : sp.hue;
+        ctx.fillStyle = `rgba(${rgb}, ${(sp.life * 0.85).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, sp.r * sp.life, 0, Math.PI * 2);
+        ctx.fill();
       }
 
       requestAnimationFrame(tick);

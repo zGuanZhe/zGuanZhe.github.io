@@ -75,9 +75,10 @@ body {
   margin: 0;
   min-height: 100vh;
   background:
-    radial-gradient(ellipse 75% 50% at 16% -8%, rgba(126, 94, 230, 0.18), transparent 62%),
-    radial-gradient(ellipse 65% 46% at 88% 10%, rgba(112, 152, 248, 0.12), transparent 58%),
-    var(--bg);
+    radial-gradient(ellipse 85% 58% at 14% -10%, rgba(126, 92, 238, 0.24), transparent 62%),
+    radial-gradient(ellipse 72% 52% at 90% 8%, rgba(92, 146, 255, 0.17), transparent 58%),
+    radial-gradient(ellipse 64% 48% at 62% 96%, rgba(114, 78, 214, 0.14), transparent 60%),
+    linear-gradient(180deg, #090814 0%, #0b0a16 52%, #0e0b1c 100%);
   color: var(--ink);
   overflow-x: hidden;
   transition: background-color 280ms ease, color 240ms ease;
